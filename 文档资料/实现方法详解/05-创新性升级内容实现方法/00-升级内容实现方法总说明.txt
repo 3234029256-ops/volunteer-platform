@@ -1,0 +1,107 @@
+================================================================================
+高校志愿者服务平台 — 创新性升级内容实现方法总说明
+================================================================================
+
+一、升级内容范围
+--------------------------------------------------------------------------------
+本文件夹用于说明“05-创新性升级内容目录”中六项创新性升级功能的实现方法：
+1. 地图页面：展示志愿活动地点，支持路线规划、预计距离和预计耗时展示。
+2. AI 助手：注册阶段通过 AI 对话完成信息采集，活动发布阶段提供智能润色和填写建议，并根据学生技能特长推荐志愿活动。
+3. 个人志愿档案可视化：以个人总览、成长时间轴、服务足迹地图、服务类型图表、服务趋势折线图呈现志愿成长情况。
+4. 首页全站贡献值排行榜：将原首页每月活动趋势图替换为全站志愿时间排行榜，并用数据库真实数据统计首页指标。
+5. 志愿服务记录一键导出：各角色可按权限导出 Excel 或 PDF 志愿服务记录，并支持时间范围与导出内容配置。
+6. 志愿活动签到和签退系统：学生可在活动规定时间内签到、签退并计算服务时长；组织方和管理员可管理、审核、导出签到记录。
+
+二、统一运行环境要求
+--------------------------------------------------------------------------------
+1. 前端环境
+   - Node.js 16+ 或 18+。
+   - npm 8+。
+   - Vue 3 + Vite。
+   - Element Plus：页面组件、弹窗、表格、日期选择器、抽屉、时间线、上传/拍照入口等。
+   - Axios：调用后端接口。
+   - ECharts：地图、饼图、折线图、柱状图、排行榜可视化等。
+   - 可选依赖：
+     - @amap/amap-jsapi-loader 或百度地图 JavaScript SDK：地图页面、路线规划、签到定位校验。
+     - file-saver：前端处理导出文件下载。
+     - html2canvas 或浏览器 MediaDevices API：演示版人像拍照记录。
+
+2. 后端环境
+   - Java 8 或 Java 17。
+   - Spring Boot。
+   - Spring MVC + MyBatis Plus。
+   - Maven。
+   - MySQL 5.7+ 或 8.0。
+   - 可选依赖：
+     - Apache POI：生成 Excel。
+     - OpenPDF / iText / Flying Saucer：生成 PDF。
+     - OkHttp / Hutool HTTP：调用地图或 AI 第三方接口。
+     - ZXing：生成活动签到二维码。
+
+3. 第三方服务环境
+   - 地图服务：高德地图或百度地图，需要申请 Web 端 Key 与服务端 Key。
+   - AI 服务：可接入通义千问、智谱、DeepSeek、OpenAI 兼容接口或本地大模型服务。
+   - 若只做课程演示，可先用规则推荐与固定问答实现 AI 助手基础能力，再预留真实大模型接口。
+
+4. 数据库环境
+   - 在原有 user、activity、activity_type、signup、attendance 等表基础上扩展字段或新增表。
+   - 字符集统一 utf8mb4。
+   - 所有统计接口建议只统计有效、已确认、未删除的数据。
+   - 签到签退系统需要明确签到状态、签退状态、服务时长、异常补签审核状态等字段。
+
+三、统一目录建议
+--------------------------------------------------------------------------------
+1. 前端新增目录或组件
+   - src/views/MapPage.vue：地图页面。
+   - src/components/AIAssistantFloat.vue：右侧 AI 助手浮窗。
+   - src/components/VolunteerScheduleFloat.vue：左侧一周日程浮窗。
+   - src/views/VolunteerArchive.vue 或在 StudentCenter.vue 内增加可视化 Tab。
+   - src/components/ExportRecordDialog.vue：导出配置弹窗。
+   - src/views/AttendanceCheck.vue：学生签到签退页面。
+   - src/views/admin/AttendanceManage.vue：组织方/管理员签到管理页面。
+   - src/api/map.js、src/api/ai.js、src/api/archive.js、src/api/export.js、src/api/ranking.js、src/api/attendance.js。
+
+2. 后端新增包或类
+   - controller：MapController、AiController、ArchiveController、RankingController、ExportController、AttendanceController。
+   - service：MapService、AiService、ArchiveService、RankingService、ExportService、AttendanceService。
+   - dto：RouteQueryDTO、AiChatDTO、ExportRecordDTO、ArchiveQueryDTO、CheckInDTO、CheckOutDTO、AttendanceAdjustDTO。
+   - vo：ScheduleVO、RouteVO、RecommendActivityVO、ArchiveVisualVO、RankingVO、AttendanceRecordVO、AttendanceStatisticsVO。
+
+四、统一接口返回约定
+--------------------------------------------------------------------------------
+建议沿用项目原有 Result<T> 返回结构：
+- code：业务状态码。
+- message：提示信息。
+- data：实际数据。
+
+示例：
+GET /api/archive/student/{studentId}/visual
+返回学生志愿档案可视化所需的总览、成长时间轴、足迹地图、服务类型和趋势图数据。
+
+五、权限原则
+--------------------------------------------------------------------------------
+1. 学生只能查看和导出自己的志愿服务记录，只能对自己已报名且符合条件的活动进行签到和签退。
+2. 活动负责人只能查看、管理和导出自己发布活动下的报名、签到、签退、时长记录。
+3. 管理员可以查看全站统计、排行榜、签到记录和导出全站数据。
+4. AI 助手读取个人数据时必须以后端当前登录用户身份为准，不能直接相信前端传入的 userId。
+5. 签到、签退、补签、时长修正等关键操作建议写入操作日志，便于后续追溯。
+
+六、实施顺序建议
+--------------------------------------------------------------------------------
+1. 先补充数据库字段与统计 SQL，尤其是 activity、signup、attendance、attendance_appeal、export_log 等表。
+2. 再完成后端聚合接口、权限控制、导出接口、签到签退接口。
+3. 然后完成前端页面与组件。
+4. 最后联调地图服务、AI 服务、导出功能、二维码和定位签到能力。
+
+七、文档对应关系
+--------------------------------------------------------------------------------
+1. 01-地图页面实现方法.txt：对应目录第一项。
+2. 02-AI助手实现方法.txt：对应目录第二项。
+3. 03-个人志愿档案可视化实现方法.txt：对应目录第三项。
+4. 04-首页贡献值排行榜实现方法.txt：对应目录第四项。
+5. 05-志愿服务记录一键导出实现方法.txt：对应目录第五项。
+6. 06-志愿活动签到和签退系统实现方法.txt：对应目录第六项。
+
+================================================================================
+文档结束
+================================================================================

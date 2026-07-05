@@ -1,0 +1,1 @@
+import{r as i}from"./request-DXlBNdf9.js";function r(t){return i.post("/ai/register-chat",t)}function a(t){return i.post("/ai/activity-polish",t)}function c(t){return i.post("/ai/activity-guide-chat",t)}function s(){return i.get("/ai/recommend-activities")}export{s as a,a as b,c,r};

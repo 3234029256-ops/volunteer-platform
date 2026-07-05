@@ -1,0 +1,48 @@
+server:
+  port: 8081
+  servlet:
+    context-path: /api
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/volunteer_platform?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=Asia/Shanghai&useSSL=false
+    username: root
+    password: root
+  sql:
+    init:
+      mode: never
+      schema-locations: classpath:schema.sql
+      encoding: UTF-8
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 20MB
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+app:
+  jwt-secret: change-this-secret-for-production
+  jwt-expire-hours: 72
+  cors-origin: http://localhost:5173
+
+graphhopper:
+  # GraphHopper 服务地址，例如 http://localhost:8989
+  # 启动 GraphHopper 并导入 OpenStreetMap 路网数据后，地图页会显示实际道路路线。
+  base-url: http://localhost:8989
+
+ai:
+  deepseek:
+    enabled: true
+    api-key: ${DEEPSEEK_API_KEY:}
+    base-url: https://api.deepseek.com/chat/completions
+    model: deepseek-chat

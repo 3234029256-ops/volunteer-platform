@@ -1,0 +1,265 @@
+================================================================================
+高校志愿者服务平台 — 个人志愿档案可视化实现方法
+================================================================================
+
+一、功能目标
+--------------------------------------------------------------------------------
+按照“个人志愿档案可视化（重新完成内容）”的要求，在学生个人中心或独立档案页面中新增可视化档案区域。该区域不再以复杂能力模型为主，而是围绕数据库中已经能够直接获得的数据进行展示：累计服务时长、参与活动总数、成长时间轴、服务足迹地图、服务类型占比、月度参与趋势。
+
+核心目标：
+1. 让学生直观看到自己的志愿服务成果。
+2. 让平台能够基于 signup、activity、attendance、activity_type 等表生成真实统计。
+3. 尽量减少新增复杂表，优先使用现有报名、活动、签到时长数据。
+4. 无数据时提供空状态提示，不影响个人中心其他功能。
+
+二、需要提供的环境
+--------------------------------------------------------------------------------
+1. 前端
+   - Vue 3 + Vite。
+   - Element Plus：卡片、时间线、标签、空状态、统计数字、日期筛选等。
+   - ECharts：地图、饼图、折线图或柱状图。
+   - 可选：ECharts GeoJSON 地图扩展，用于加载湛江市地图轮廓。
+
+2. 后端
+   - Spring Boot。
+   - MyBatis Plus。
+   - MySQL。
+   - 统计 SQL 聚合能力。
+
+3. 数据来源
+   - signup：报名时间、审核状态、报名学生、活动 ID。
+   - activity：活动名称、开始时间、结束时间、地点、区县、活动类型 ID。
+   - attendance：签到时间、签退时间、服务时长、确认状态。
+   - activity_type：活动类型名称。
+
+三、页面位置与整体布局
+--------------------------------------------------------------------------------
+1. 页面位置
+   - 方案一：在 StudentCenter.vue 中新增“志愿档案可视化”Tab。
+   - 方案二：新增 VolunteerArchive.vue 页面，并在个人中心加入“查看我的志愿档案”入口。
+
+2. 推荐布局
+   - 第一行：个人总览面板。
+   - 第二行：成长时间轴。
+   - 第三行：服务足迹地图 + 服务类型与领域饼图。
+   - 第四行：志愿服务趋势折线图或柱状图。
+
+3. 数据加载流程
+   - 页面进入后调用 /api/archive/visual。
+   - 后端根据当前登录学生 ID 查询数据，不建议由前端传 studentId。
+   - 前端将返回数据分别渲染到总览卡片、时间线、地图、饼图、趋势图中。
+
+四、个人总览面板实现
+--------------------------------------------------------------------------------
+1. 展示内容
+   - 累计服务时长。
+   - 参与活动总数。
+
+2. 数据统计规则
+   - 累计服务时长：优先统计 attendance 中已确认的 service_hours 总和。
+   - 参与活动总数：统计 signup 中该学生报名且有效的活动数，可按需求只统计审核通过和已完成活动。
+
+3. 后端接口字段示例
+   - totalServiceHours：累计服务时长。
+   - activityCount：参与活动总数。
+
+4. 前端呈现方式
+   - 使用 Element Plus 卡片或 Statistic 组件。
+   - 两个指标并排展示，服务时长保留一位或两位小数。
+   - 无数据时显示 0，不显示报错。
+
+五、成长时间轴实现（数据来源：signup + activity）
+--------------------------------------------------------------------------------
+1. 可获取数据
+   - 报名时间：signup.create_time。
+   - 活动开始时间：activity.start_time。
+   - 审核通过时间：signup.audit_time 或 signup.update_time，如果原表无该字段，可先使用 signup.update_time 代替。
+   - 活动状态：结合 signup.audit_status、activity.start_time、activity.end_time、attendance.confirm_status 判断。
+
+2. 状态判断建议
+   - 待审核：signup.audit_status = pending。
+   - 已通过，等待活动开始：signup.audit_status = approved 且当前时间 < activity.start_time。
+   - 已完成：activity.end_time < 当前时间，且 attendance 服务时长已确认或活动状态为 completed。
+   - 已取消：signup.status = cancelled 或 activity.status = cancelled。
+   - 审核未通过：signup.audit_status = rejected。
+
+3. 可视化呈现
+   - 按月份分组，例如“2026年3月”“2026年4月”。
+   - 已完成活动使用实心圆点。
+   - 待审核活动使用空心圆点。
+   - 已取消活动使用虚线连接或灰色样式。
+   - 已通过待开始活动使用蓝色或绿色节点。
+
+4. 示例效果
+   - 2026年3月
+     - ○ 报名敬老院陪伴服务 —— 已通过 ✓
+   - 2026年4月
+     - ● 滨湖公园环保清洁 —— 已完成 ★5分
+     - ● 金沙湾沙滩清洁 —— 已通过，等待活动开始
+   - 2026年5月
+     - ○ 湛江西站志愿服务 —— 待审核
+
+5. 后端返回字段示例
+   - month：月份，如 2026-03。
+   - items：该月活动列表。
+   - activityId、activityName、signupTime、activityStartTime、approvedTime、status、statusText、score。
+
+六、服务足迹地图实现（数据来源：activity.location）
+--------------------------------------------------------------------------------
+1. 可获取数据
+   - activity.location 或 activity.address：活动地点字段。
+   - activity.district：区县字段，如果原表没有该字段，可从 location 文本中解析区名。
+
+2. 推荐数据处理方式
+   - 发布活动时在 activity 表中增加 district 字段，保存湛江市下属区县名称。
+   - 如果没有 district 字段，可通过关键词匹配解析，如“赤坎区”“霞山区”“麻章区”“坡头区”“遂溪县”“徐闻县”“廉江市”“雷州市”“吴川市”。
+
+3. 可视化呈现
+   - 使用 ECharts 地图组件加载湛江市 GeoJSON。
+   - 学生参与过哪个区县的活动，对应区块点亮。
+   - 颜色深浅表示参与次数或服务时长。
+   - 鼠标悬浮显示区县名称、参与活动数、累计服务时长。
+
+4. 后端返回字段示例
+   - district：区县名称。
+   - activityCount：参与活动数。
+   - serviceHours：服务时长。
+
+5. 降级方案
+   - 如果暂时无法加载湛江市 GeoJSON，可以先用 ECharts 柱状图或卡片列表展示区县足迹。
+   - 后续再替换为真实地图。
+
+七、服务类型与领域实现（数据来源：activity.type_id）
+--------------------------------------------------------------------------------
+1. 可获取数据
+   - activity.type_id。
+   - activity_type.name。
+   - signup.student_id。
+
+2. 统计规则
+   - 按活动类型统计该学生参与过的活动数量。
+   - 可选：同时统计每类累计服务时长。
+   - 只统计有效报名记录，建议以审核通过或已完成活动为准。
+
+3. 可视化呈现
+   - 使用 ECharts 饼图或环形图。
+   - 每个扇区代表一种活动类型。
+   - 显示活动数量占比。
+   - 鼠标悬浮显示类型名称、数量、占比、服务时长。
+
+4. 后端返回字段示例
+   - typeId。
+   - typeName。
+   - activityCount。
+   - serviceHours。
+   - percent。
+
+八、志愿服务趋势折线图实现（数据来源：signup.create_time / activity.start_time）
+--------------------------------------------------------------------------------
+1. 实现目的
+   - 展示学生参与志愿服务的月度或学期变化趋势。
+   - 让学生看到自己参与志愿服务是越来越积极，还是需要继续加油。
+
+2. 统计规则
+   - 按月份统计报名活动数。
+   - 时间字段可以选择 signup.create_time 或 activity.start_time，建议前后端统一：
+     - 若关注“报名积极性”，使用 signup.create_time。
+     - 若关注“实际参与活动月份”，使用 activity.start_time。
+   - 建议默认使用 activity.start_time，更贴近服务发生时间。
+
+3. 可视化呈现
+   - 横轴：月份，如 2026-01、2026-02、2026-03。
+   - 纵轴：参与次数。
+   - 图表类型：折线图或柱状图。
+   - 可增加提示文案，如“本月参与次数较上月增加 2 次”。
+
+4. 后端返回字段示例
+   - month。
+   - count。
+   - serviceHours。
+
+九、后端接口设计
+--------------------------------------------------------------------------------
+1. 获取完整可视化档案
+   - GET /api/archive/visual
+   - 后端从 Token 中获取当前学生 ID。
+   - 一次性返回总览、时间轴、足迹地图、服务类型、趋势图数据。
+
+2. 可拆分接口
+   - GET /api/archive/overview：个人总览。
+   - GET /api/archive/timeline：成长时间轴。
+   - GET /api/archive/footprint：服务足迹地图。
+   - GET /api/archive/type-statistics：服务类型与领域。
+   - GET /api/archive/trend?year=2026：志愿服务趋势。
+
+3. 返回结构建议
+   - overview：总览数据。
+   - timeline：按月份分组的时间轴数据。
+   - footprint：区县足迹统计。
+   - typeStatistics：类型占比统计。
+   - trend：月度趋势统计。
+
+十、数据库与 SQL 实现要点
+--------------------------------------------------------------------------------
+1. 个人总览 SQL 思路
+   - signup 根据 student_id 统计活动总数。
+   - attendance 根据 student_id 和 confirm_status 汇总 service_hours。
+
+2. 时间轴 SQL 思路
+   - signup JOIN activity。
+   - WHERE signup.student_id = 当前用户。
+   - ORDER BY activity.start_time ASC 或 signup.create_time ASC。
+   - 后端按 yyyy-MM 分组。
+
+3. 足迹地图 SQL 思路
+   - signup JOIN activity LEFT JOIN attendance。
+   - 按 activity.district 或解析后的 district 分组。
+   - 统计 COUNT(DISTINCT activity.id)、SUM(attendance.service_hours)。
+
+4. 服务类型 SQL 思路
+   - signup JOIN activity JOIN activity_type。
+   - GROUP BY activity.type_id。
+
+5. 趋势 SQL 思路
+   - 使用 DATE_FORMAT(activity.start_time, '%Y-%m') 按月分组。
+   - GROUP BY month。
+   - ORDER BY month。
+
+十一、前端组件实现建议
+--------------------------------------------------------------------------------
+1. VolunteerArchive.vue
+   - 负责页面整体布局和接口调用。
+   - 使用 loading 状态控制图表加载。
+   - 接口返回后调用 renderFootprintMap、renderTypePie、renderTrendLine。
+
+2. ArchiveOverviewCards.vue
+   - 展示累计服务时长、参与活动总数。
+
+3. ArchiveTimeline.vue
+   - 使用 Element Plus Timeline 渲染月份分组。
+   - 根据 status 设置节点类型和样式。
+
+4. ArchiveFootprintMap.vue
+   - 封装 ECharts 地图。
+   - 支持 GeoJSON 加载失败时显示区县列表。
+
+5. ArchiveTypePie.vue
+   - 封装活动类型饼图。
+
+6. ArchiveTrendChart.vue
+   - 封装月度参与趋势折线图或柱状图。
+
+十二、验收标准
+--------------------------------------------------------------------------------
+1. 页面能够展示累计服务时长和参与活动总数。
+2. 成长时间轴能够按月份展示报名、审核、完成、待审核、取消等状态。
+3. 服务足迹地图能够根据 activity.location 或 district 点亮学生参与过的区县。
+4. 服务类型饼图能够根据 activity.type_id 展示各类型活动数量占比。
+5. 志愿服务趋势图能够按月份展示参与次数变化。
+6. 所有数据来源于数据库真实统计，不使用写死数据作为正式结果。
+7. 学生只能查看自己的志愿档案，管理员如需查看他人档案必须走管理端权限接口。
+8. 无数据时显示空状态提示，页面不报错。
+
+================================================================================
+文档结束
+================================================================================

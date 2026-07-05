@@ -1,0 +1,865 @@
+================================================================================
+          高校志愿者服务平台 - 后端 Service 层 Java 文件详细解析
+================================================================================
+
+生成日期: 2026-06-21
+分析范围: volunteer-platform-backend/src/main/java/com/example/volunteer/service/
+文件数量: 14 个 Service Java 文件
+
+================================================================================
+目录
+================================================================================
+1.  ActivityService.java      - 活动管理服务
+2.  AiService.java            - AI 智能助手服务
+3.  AiSkillMatchService.java  - AI 技能匹配服务
+4.  ArchiveService.java       - 志愿服务档案服务
+5.  AttendanceService.java    - 签到/签退服务
+6.  DeepSeekClient.java       - DeepSeek AI 客户端
+7.  ExportService.java        - 数据导出服务
+8.  FeedbackService.java      - 活动评价反馈服务
+9.  MapService.java           - 地图与路线规划服务
+10. NoticeService.java        - 公告管理服务
+11. RankingService.java       - 排行榜服务
+12. SignupService.java        - 活动报名服务
+13. StatService.java          - 数据统计服务
+14. UserService.java          - 用户管理服务
+
+================================================================================
+1. ActivityService.java - 活动管理服务
+================================================================================
+
+【文件概述】
+活动管理是平台的核心业务模块，负责志愿活动的全生命周期管理。
+包括活动的 CRUD、活动分类管理、活动状态的自动刷新等功能。
+
+【依赖注入】
+- ActivityMapper        : 活动表数据库操作
+- ActivityTypeMapper    : 活动分类表数据库操作
+- SignupMapper          : 报名表数据库操作（用于查询报名状态）
+- UserMapper            : 用户表数据库操作（用于查询组织者信息）
+- UserService           : 用户服务（用于转换用户 VO）
+
+【方法详解】
+
+1.1 ActivityService(构造方法)
+    - 功能: 通过 Spring 构造函数注入方式初始化所有依赖的 Mapper 和 Service
+    - 输入: 5 个依赖组件
+    - 输出: 无
+
+1.2 list(Map<String, Object> params)
+    - 功能: 分页查询活动列表，支持多条件筛选
+    - 业务逻辑:
+      a. 调用 refreshActivityStatuses() 刷新所有活动状态（报名中→进行中→已结束）
+      b. 获取当前登录用户
+      c. 构建分页对象（默认第1页，每页10条）
+      d. 构建查询条件：
+         - 仅查询未删除的活动 (deleted=0)
+         - 支持按类型ID筛选
+         - 支持按关键词模糊搜索（标题、地点、描述）
+         - 支持按状态筛选
+         - 支持按开始日期范围筛选
+         - 支持按多字段排序（类型、开始时间、当前人数、招募人数）
+      e. 将查询结果转换为前端需要的 VO 格式（Map 结构）
+
+1.3 types()
+    - 功能: 查询所有活动分类列表，按 ID 升序排列
+    - 输出: List<Map> 包含 id、type_name、typeName 字段
+
+1.4 addType(Map<String, Object> body)
+    - 功能: 管理员新增活动分类
+    - 校验: 检查分类名称是否已存在（唯一性校验）
+    - 事务: @Transactional 保证原子性
+
+1.5 updateType(Long id, Map<String, Object> body)
+    - 功能: 管理员更新活动分类名称
+    - 校验: 检查分类是否存在、新名称是否与其他分类冲突
+
+1.6 detail(Long id)
+    - 功能: 查询活动详情，包含报名状态和组织者信息
+    - 业务逻辑:
+      a. 刷新活动状态
+      b. 校验活动存在且未删除
+      c. 附带查询组织者信息
+      d. 学生用户额外查询自己的报名状态（signed/null）
+
+1.7 add(Map<String, Object> body)
+    - 功能: 新增活动，组织者或管理员可操作
+    - 角色差异:
+      - 管理员创建的活动：根据传入 status 或默认"报名中"
+      - 组织者创建的活动：状态自动设为"报名中"
+    - 自动设置: organizerId、currentNumber=0、deleted=0、createTime
+
+1.8 update(Map<String, Object> body)
+    - 功能: 更新活动信息，仅活动组织者或管理员可修改
+    - 校验: 活动存在性、归属权限
+
+1.9 delete(Long id)
+    - 功能: 软删除活动（设置 deleted=1）
+    - 权限: 活动组织者或管理员
+
+1.10 activityVo(Activity a)
+     - 功能: 将 Activity 实体转换为前端 Map 结构
+     - 包含: 所有活动字段，同时提供下划线和驼峰两种 key 格式
+     - 特殊处理: 根据 typeId 查询分类名称
+
+1.11 refreshActivityStatuses()
+     - 功能: 批量自动刷新活动状态（核心定时逻辑）
+     - 业务规则:
+       a. 已开始但未结束 + 非已结束状态 → "进行中"
+       b. 已结束 + 非已结束状态 → "已结束"
+     - 排除状态: "已结束"
+
+1.12 applyOrder(LambdaQueryWrapper, String sortBy, String sortOrder)
+     - 功能: 根据排序字段和方向构建 MyBatis-Plus 排序条件
+     - 默认排序: 按创建时间降序
+
+1.13 firstText(Map, String... keys)
+     - 功能: 工具方法，从 Map 中按优先级获取第一个非空文本值
+
+1.14 parseDateStart / parseDateEnd
+     - 功能: 日期字符串解析，分别处理开始日和结束日的边界（00:00:00 / 23:59:59）
+
+1.15 fill(Activity a, Map<String, Object> body)
+     - 功能: 将请求参数填充到 Activity 实体对象
+     - 包含: 基本信息、签到/签退时间窗口、二维码 token、技能要求等
+
+1.16 ensureAttendanceWindow(Activity a)
+     - 功能: 自动补全签到/签退时间窗口
+     - 默认窗口:
+       - 签到开始: 活动开始前 30 分钟
+       - 签到结束: 活动开始后 30 分钟
+       - 签退开始: 活动结束前 30 分钟
+       - 签退结束: 活动结束后 30 分钟
+
+1.17 decimal / parseDate / str / num
+     - 功能: 基础类型转换工具方法
+
+================================================================================
+2. AiService.java - AI 智能助手服务
+================================================================================
+
+【文件概述】
+AI 智能助手服务是平台的智能化核心，提供三个 AI 对话场景：
+1. 注册引导对话 (registerChat)
+2. 活动文案润色 (activityPolish)
+3. 活动策划辅助 (activityGuideChat)
+4. 个性化活动推荐 (recommendActivities)
+
+所有 AI 功能均有本地规则兜底（fallback），AI 不可用时自动降级。
+
+【依赖注入】
+- ActivityMapper          : 活动查询
+- UserMapper              : 用户查询
+- ActivityService         : 复用活动 VO 转换
+- AiSkillMatchService     : 技能→分类匹配
+- DeepSeekClient          : AI API 调用客户端
+
+【方法详解】
+
+2.1 AiService(构造方法)
+    - 功能: 注入 5 个依赖组件
+
+2.2 registerChat(Map<String, Object> body)
+    - 功能: AI 智能注册引导对话
+    - 流程:
+      a. 接收用户消息和当前注册草稿
+      b. 标准化字段名（name→real_name, studentNo→username, skillTags→skill_tags）
+      c. 按顺序引导填写：姓名→手机→学院→专业→学号→技能
+      d. 判断当前步骤和缺失字段
+      e. 全部完成时生成信息汇总
+      f. 调用 DeepSeek 增强回复（失败则使用本地规则）
+    - 安全: 密码字段不传给 AI
+
+2.3 activityPolish(Map<String, Object> body)
+    - 功能: AI 活动文案润色
+    - 支持目标字段:
+      - title: 生成 3 种风格的活动标题
+      - description: 生成 3 种风格的活动简介
+      - requirement: 生成 3 种风格的活动要求
+      - skill_required: 根据活动名称生成技能标签
+    - 风格类型: 温暖治愈系、热血行动派、简洁正式版
+    - AI 增强: 优先使用 DeepSeek 生成，失败使用本地模板
+
+2.4 enhanceRegisterChatWithAi(...)
+    - 功能: 调用 DeepSeek 增强注册引导回复
+    - 失败策略: 保留 fallback 默认回复
+
+2.5 enhanceActivityPolishWithAi(...)
+    - 功能: 调用 DeepSeek 增强活动文案
+    - AI 要求: 不编造时间、地点、人数、证书等信息
+
+2.6 promptHighlight / taskDescription / fieldLabel
+    - 功能: 生成 AI 提示说明文本
+
+2.7 activityGuideChat(Map<String, Object> body)
+    - 功能: AI 活动策划向导
+    - 自动补全: 根据活动名称自动生成简介、要求、所需技能
+    - 返回: 助手消息 + 更新的草稿 + 缺失字段列表
+
+2.8 enhanceActivityGuideWithAi(...)
+    - 功能: AI 增强活动策划草稿
+    - 合并策略: AI 返回的字段覆盖到草稿中
+
+2.9 recommendActivities()
+    - 功能: 个性化活动推荐（核心AI功能）
+    - 流程:
+      a. 获取用户技能标签
+      b. 调用 AiSkillMatchService 匹配推荐分类
+      c. 缓存推荐结果到用户表
+      d. 查询推荐分类下的有效活动
+      e. 按匹配度评分排序（技能匹配 + 分类匹配 + 报名状态）
+      f. 取前 8 条推荐
+      g. 调用 AI 生成推荐理由
+
+2.10 scoreActivity(...)
+     - 功能: 对活动进行匹配度评分
+     - 评分规则: 基础72分 + 匹配技能数×8 + 报名中状态+8，上限98分
+
+2.11 enhanceRecommendationReasonWithAi(...)
+     - 功能: AI 生成个性化推荐理由（50字以内）
+
+2.12 nextQuestion / summaryMessage
+     - 功能: 生成注册引导的下一步问题和完成汇总
+
+2.13 skillsByTitle - 根据活动标题关键词推断所需技能
+2.14 extractSkills - 从文本中提取技能关键词
+2.15 warmCopy/descriptionWarm/descriptionAction/descriptionFormal - 本地文案模板
+2.16 requirementWarm/requirementAction/requirementFormal - 活动要求模板
+
+================================================================================
+3. AiSkillMatchService.java - AI 技能匹配服务
+================================================================================
+
+【文件概述】
+根据学生的技能特长标签，智能匹配到最合适的活动分类。
+默认启用百度 AI，不可用时自动降级到分词匹配。AI Key 不进入前端。
+
+【依赖注入】
+- ActivityTypeMapper : 活动分类查询
+- DeepSeekClient    : DeepSeek AI 客户端
+
+【方法详解】
+
+3.1 matchRecommendedTypeIds(String skillTags)
+    - 功能: 根据技能标签匹配推荐的活动分类ID列表
+    - 流程:
+      a. 查询所有活动分类
+      b. 优先尝试 AI 匹配（DeepSeek）
+      c. AI 不可用时使用本地规则匹配
+      d. 返回逗号分隔的分类ID字符串
+
+3.2 buildPrompt(String skillTags, List<ActivityType> types)
+    - 功能: 构建 AI 匹配的提示词
+    - 格式: "技能:X,Y,Z；分类:1:名称A；2:名称B；..."
+
+3.3 inferMatchedTypeIdsByAi(...)
+    - 功能: 调用 DeepSeek 进行 AI 智能匹配
+    - 解析: 从 AI 返回的 JSON 中提取 ids 数组
+    - 返回: Optional<Set<Long>>
+
+3.4 inferMatchedTypeIds(...)
+    - 功能: 本地规则兜底匹配（AI 不可用时）
+    - 匹配策略:
+      - 遍历所有活动分类
+      - 每个分类有预定义的关键词集合
+      - 学生技能包含分类关键词则匹配
+      - 通用技能（沟通、组织等）默认匹配校园服务/社区服务
+
+3.5 matchesType(String text, String typeName)
+    - 功能: 判断技能文本是否匹配某个分类
+    - 分类关键词映射:
+      - 校园服务: 校园、迎新、路线、引导、搬运、电脑、办公、组织、协调
+      - 社区服务: 社区、沟通、表达、讲解、宣传、秩序、引导、反诈、服务、普通话
+      - 环保: 环保、垃圾、分类、海洋、植物、生态、户外、记录、水质、低碳
+      - 支教/助学: 教学、支教、辅导、家教、阅读、科学、实验、耐心、英语、数学、语文
+      - 赛事: 赛事、体育、马拉松、检录、补给、计时、急救、医疗、体能
+      - 敬老/养老: 老人、敬老、陪伴、耐心、文艺、唱歌、朗诵、手机、护理
+      - 文化: 文化、历史、讲解、写作、摄影、设计、博物馆、表达、朗诵、新媒体
+      - 应急/救援: 应急、急救、救援、医疗、安全、消防、护理、救护
+
+3.6 addByName - 按分类名称添加匹配ID
+3.7 containsAny - 判断文本是否包含任一关键词
+3.8 normalize - 文本标准化（小写+标点统一）
+
+================================================================================
+4. ArchiveService.java - 志愿服务档案服务
+================================================================================
+
+【文件概述】
+为志愿者提供个人志愿服务档案的可视化数据，包括服务概览、热力图、
+时间分布、分类雷达图、技能词云、影响力展示、能力成长、年度对比等。
+
+【依赖注入】
+- AttendanceMapper : 签到记录查询
+- ActivityMapper   : 活动信息查询
+
+【方法详解】
+
+4.1 overview()
+    - 功能: 个人志愿服务总览统计
+    - 返回指标:
+      - totalHours: 总服务时长
+      - activityCount: 参与活动数量
+      - serviceDays: 服务天数（去重）
+      - beneficiaries: 预估受益人数（记录数×25）
+      - rankPercentile: 排名百分位（估算）
+
+4.2 heatmap(Integer year)
+    - 功能: 年度服务时长热力图数据
+    - 逻辑: 按日期汇总每日服务时长，默认当前年份
+
+4.3 timeDistribution()
+    - 功能: 服务时间分布（工作日/周末/晚间）
+    - 判断规则:
+      - 周六/周日 → "周末"
+      - 18:00 之后 → "晚间"
+      - 其他 → "工作日"
+
+4.4 typeRadar()
+    - 功能: 活动分类雷达图数据
+    - 按活动 typeId 分组汇总服务时长
+
+4.5 skillWordcloud()
+    - 功能: 技能词云数据（基于参与活动数量模拟）
+
+4.6 impact()
+    - 功能: 个人影响力展示
+    - 包含: 预估受益人数 + 最近6条服务时间线
+
+4.7 abilityGrowth()
+    - 功能: 能力成长雷达图数据
+    - 模拟维度: 沟通、协作、执行、策划、应变
+
+4.8 yearCompare()
+    - 功能: 年度服务时长对比
+
+4.9 rankPercentile()
+    - 功能: 排名百分位（复用 overview）
+
+4.10 myConfirmed()
+     - 功能: 获取当前用户所有已确认的签到记录
+     - 过滤: confirmStatus="confirmed"，按签退时间降序
+
+================================================================================
+5. AttendanceService.java - 签到/签退服务
+================================================================================
+
+【文件概述】
+核心考勤服务，负责志愿者的签到、签退、确认、申诉等全流程管理。
+包含 GPS 位置校验、二维码校验、时间窗口校验等安全机制。
+
+【依赖注入】
+- AttendanceMapper             : 签到记录 CRUD
+- AttendanceAppealMapper       : 申诉记录操作
+- AttendanceOperationLogMapper : 操作日志记录
+- ActivityMapper               : 活动查询
+- SignupMapper                 : 报名查询
+- UserMapper                   : 用户查询
+- SignupService                : 报名服务
+- UserService                  : 用户服务
+
+【方法详解】
+
+5.1 checkin(Map<String, Object> body)
+    - 功能: 志愿者签到
+    - 校验链（任一失败抛出异常）:
+      a. 角色校验: 仅志愿者(Student)可签到
+      b. 活动校验: 活动存在且未取消
+      c. 报名校验: 报名已审核通过
+      d. 时间窗口: 当前时间在签到窗口内
+      e. 二维码校验: 活动设了二维码则必须匹配
+      f. GPS 校验: 活动有坐标则必须在 300 米范围内
+      g. 重复校验: 不能重复签到
+    - 写入: 签到时间、状态、照片、GPS、方式
+    - 日志: 记录操作日志
+
+5.2 checkout(Map<String, Object> body)
+    - 功能: 志愿者签退
+    - 校验链:
+      a. 角色校验: 仅志愿者可签退
+      b. 时间窗口: 当前时间在签退窗口内
+      c. 二维码校验
+      d. GPS 校验
+      e. 前提校验: 已签到才能签退
+      f. 重复校验: 不能重复签退
+    - 计算: 自动计算服务时长（签到→签退时间差与活动时间取最小值）
+
+5.3 listByActivity(Long activityId)
+    - 功能: 查询某活动的所有签到记录
+    - 权限: 管理员或活动组织者
+
+5.4 confirm(Map<String, Object> body)
+    - 功能: 管理员/组织者手动确认签到记录
+    - 可调整: 签到时间、签退时间、服务时长、确认状态、备注
+
+5.5 myActivityStatus(Long activityId)
+    - 功能: 查询当前用户在某活动中的签到状态
+    - 返回: 报名状态、签到记录、可否签到、可否签退
+
+5.6 myRecords()
+    - 功能: 查询当前用户的所有签到记录
+
+5.7 volunteers(Long activityId)
+    - 功能: 查询活动志愿者名单（含签到状态）
+    - 权限: 管理员或活动组织者
+
+5.8 vo(Attendance a)
+    - 功能: 签到记录转 VO，附带学生信息和活动信息
+
+5.9 activityStatistics(Long activityId)
+    - 功能: 活动签到统计
+    - 指标: 审核通过数、签到数、签退数、签到率、签退率、总服务时长
+
+5.10 export(Long activityId, HttpServletResponse response)
+     - 功能: 导出签到记录为 CSV 文件
+
+5.11 applyServiceMinutes(Attendance, Activity, Integer minutes)
+     - 功能: 计算并设置服务时长（分钟和小时）
+     - 逻辑: 签退-签到时间差，不超过活动总时长
+
+5.12 requireActivity / requireWindow / requireQrcode / requireGps
+     - 功能: 各类业务校验方法
+
+5.13 checkinStart/End / checkoutStart/End
+     - 功能: 获取签到/签退时间窗口的起止时间
+
+================================================================================
+6. DeepSeekClient.java - DeepSeek AI 客户端
+================================================================================
+
+【文件概述】
+封装 DeepSeek AI API 的 HTTP 调用，提供文本对话和 JSON 对象返回两种接口。
+支持通过配置开关启用/禁用 AI 功能。
+
+【配置项】
+- ai.deepseek.enabled  : 是否启用（默认 true）
+- ai.deepseek.api-key  : API 密钥
+- ai.deepseek.base-url : API 地址（默认 https://api.deepseek.com/chat/completions）
+- ai.deepseek.model    : 模型名称（默认 deepseek-chat）
+
+【方法详解】
+
+6.1 available()
+    - 功能: 检查 AI 服务是否可用（启用且有 API Key）
+
+6.2 chat(String systemPrompt, String userPrompt)
+    - 功能: 调用 DeepSeek Chat API 进行文本对话
+    - 参数: temperature=0.4, stream=false
+    - 解析: 从响应 JSON 中提取 choices[0].message.content
+    - 异常处理: 任何异常返回 Optional.empty()
+
+6.3 chatJsonObject(String systemPrompt, String userPrompt)
+    - 功能: 调用 AI 并解析返回的 JSON 对象
+    - 流程: chat() → extractJsonObject() → Jackson 反序列化
+    - 返回: Optional<Map<String, Object>>
+
+6.4 message(String role, String content)
+    - 功能: 构建 API 消息格式 {"role":"...", "content":"..."}
+
+6.5 extractJsonObject(String text)
+    - 功能: 从 AI 返回文本中提取 JSON 对象
+    - 处理: 移除 markdown 代码块标记，定位 { 和 } 边界
+
+================================================================================
+7. ExportService.java - 数据导出服务
+================================================================================
+
+【文件概述】
+提供志愿服务记录的数据导出功能，支持 CSV 和 HTML（PDF打印）两种格式。
+支持按角色过滤数据。
+
+【依赖注入】
+- SignupMapper     : 报名记录查询
+- ActivityMapper   : 活动查询
+- AttendanceMapper : 签到记录查询
+- UserMapper       : 用户查询
+
+【方法详解】
+
+7.1 exportVolunteerRecords(Map<String, Object> body)
+    - 功能: 导出志愿服务记录
+    - 格式: 默认 CSV（Excel可打开），可选 HTML（用于打印PDF）
+    - BOM: CSV 添加 UTF-8 BOM 确保 Excel 正确识别中文
+
+7.2 queryRows(LoginUser login, Map<String, Object> body)
+    - 功能: 根据筛选条件查询导出数据
+    - 支持筛选: 活动ID、学院、活动类型ID、日期范围
+
+7.3 allowRole(LoginUser login, RecordRow row)
+    - 功能: 按角色过滤数据权限
+    - 管理员: 查看全部
+    - 组织者: 仅查看自己的活动
+    - 学生: 仅查看自己的记录
+
+7.4 toRow(Signup signup)
+    - 功能: 将报名记录+活动+学生+签到信息组装为导出行对象
+
+7.5 csv(List<RecordRow> rows) → 生成 CSV 内容
+7.6 html(List<RecordRow> rows) → 生成 HTML 内容（带样式表格）
+7.7 esc(Object value) → CSV 字段转义
+7.8 safe(Object value) → HTML 安全转义
+
+7.9 内部类 RecordRow : 导出行数据结构（16个字段）
+7.10 内部类 ExportFile : 导出文件封装（文件名+ContentType+字节数组）
+
+================================================================================
+8. FeedbackService.java - 活动评价反馈服务
+================================================================================
+
+【文件概述】
+学生在完成志愿服务后对活动进行评价，包含评分和文字内容。
+
+【依赖注入】
+- FeedbackMapper : 评价记录 CRUD
+- UserMapper     : 用户查询
+- SignupService  : 报名校验
+
+【方法详解】
+
+8.1 add(Map<String, Object> body)
+    - 功能: 新增活动评价
+    - 校验:
+      a. 仅学生可评价
+      b. 报名已审核通过
+      c. 未重复评价同一活动
+    - 写入: activityId、studentId、score(1-5)、content、createTime
+
+8.2 list(Long activityId)
+    - 功能: 查询某活动的所有评价列表
+    - 排序: 按创建时间降序
+
+8.3 vo(Feedback f)
+    - 功能: 评价记录转 VO，附带学生姓名
+
+================================================================================
+9. MapService.java - 地图与路线规划服务
+================================================================================
+
+【文件概述】
+集成百度地图 API，提供地址解析、活动位置展示、路线规划等功能。
+支持活动签到地点的 GPS 坐标和地图可视化。
+
+【配置项】
+- baidu.map.ak : 百度地图 API Key（有默认值）
+
+【依赖注入】
+- ActivityMapper     : 活动查询
+- ActivityTypeMapper : 活动分类查询
+- SignupMapper       : 报名查询
+- UserMapper         : 用户查询
+
+【方法详解】
+
+9.1 routeOrigin()
+    - 功能: 获取路线规划起点
+    - 逻辑: 登录用户 → 所在学院名称；未登录 → "学校出发点"
+
+9.2 activityLocation(Long activityId)
+    - 功能: 查询单个活动的位置信息（含GPS坐标）
+
+9.3 myActivityLocations()
+    - 功能: 查询当前用户已报名活动的位置列表
+    - 过滤: 仅返回未结束或最近一天内结束的活动
+
+9.4 recruitingActivityLocations()
+    - 功能: 查询所有正在报名的活动位置（用于地图展示）
+
+9.5 geocode(String address, String city)
+    - 功能: 地址→GPS坐标转换（百度地图地理编码API）
+    - 流程: 先调 geocoding API，失败则调 place search API
+    - 默认城市: 湛江市
+
+9.6 routePlan(Map<String, Object> body)
+    - 功能: 多点路线规划（百度地图驾车路线API）
+    - 流程:
+      a. 解析所有途经点（地址→坐标）
+      b. 分段调用 driving API 获取路线
+      c. 汇总总距离、总时间、完整路径坐标
+
+9.7 searchPlacePoint(String address, String city)
+    - 功能: POI 搜索（百度地图地点搜索API）
+    - 用于: geocode 失败时的兜底方案
+
+9.8 resolvePoint(Map, String city)
+    - 功能: 解析路线点（支持地址或直接坐标两种输入）
+
+9.9 driving(Map start, Map end, int index)
+    - 功能: 调用百度地图驾车路线规划 API
+
+9.10 parseStepsPath(List steps)
+     - 功能: 解析驾车路线步骤中的路径坐标串
+
+9.11 appendPath - 路径坐标去重拼接
+9.12 locationVo - 活动位置 VO 转换
+9.13 pointVo - 坐标点 VO 构造
+9.14 mapOf / valid / text / number / asMap / asList / castList - 工具方法
+
+================================================================================
+10. NoticeService.java - 公告管理服务
+================================================================================
+
+【文件概述】
+系统公告的 CRUD 管理，仅管理员可操作。
+
+【依赖注入】
+- NoticeMapper : 公告表数据库操作
+
+【方法详解】
+
+10.1 list(Map<String, Object> params)
+     - 功能: 分页查询公告列表
+     - 支持: 按状态筛选
+
+10.2 add(Map<String, Object> body)
+     - 功能: 管理员新增公告
+     - 默认: status="published"
+
+10.3 update(Map<String, Object> body)
+     - 功能: 管理员更新公告
+
+10.4 delete(Long id)
+     - 功能: 管理员删除公告（物理删除）
+
+10.5 fill(Notice n, Map body)
+     - 功能: 填充公告字段（title、content、status）
+
+10.6 requireAdmin()
+     - 功能: 管理员权限校验
+
+================================================================================
+11. RankingService.java - 排行榜服务
+================================================================================
+
+【文件概述】
+提供志愿者服务时长排行榜和平台首页概览数据。
+
+【依赖注入】
+- ActivityMapper   : 活动统计
+- AttendanceMapper : 签到记录汇总
+- UserMapper       : 用户统计
+
+【方法详解】
+
+11.1 homeOverview()
+     - 功能: 平台首页概览数据
+     - 返回:
+       - activityCount / totalActivities: 活动总数
+       - participantCount / totalParticipants: 参与学生总数
+       - totalServiceHours / totalHours: 总服务时长（已确认记录汇总）
+
+11.2 volunteerHours(int limit)
+     - 功能: 志愿者服务时长排行榜
+     - 排序: 按总服务时长降序，同时按参与活动数降序
+     - 过滤: 仅统计已确认的签到记录
+     - 返回: 前 N 名，至少1名
+
+11.3 rankingItem(Long studentId, List<Attendance> records)
+     - 功能: 组装排行榜单项数据
+     - 包含: 学生ID、匿名名称、学院、总时长、活动数量
+     - 过滤: 服务时长为0的不显示
+
+11.4 confirmed()
+     - 功能: 查询所有已确认的签到记录
+
+11.5 maskName(String name)
+     - 功能: 姓名脱敏处理
+     - 规则: 1字→"X*"，2字→"X*"，3字及以上→"X**"
+
+================================================================================
+12. SignupService.java - 活动报名服务
+================================================================================
+
+【文件概述】
+处理志愿者报名、取消报名、报名审核等核心业务流程。
+
+【依赖注入】
+- SignupMapper    : 报名记录 CRUD
+- ActivityMapper  : 活动查询
+- UserMapper      : 用户查询
+- ActivityService : 活动 VO 转换
+- UserService     : 用户 VO 转换
+
+【方法详解】
+
+12.1 add(Map<String, Object> body)
+     - 功能: 学生报名活动
+     - 校验链:
+       a. 仅学生可报名
+       b. 活动存在且未删除
+       c. 活动状态为"报名中"
+       d. 报名人数未满
+       e. 不能重复报名（已取消的可重新报名）
+     - 自动审核: 报名即通过（auditStatus="approved"）
+     - 计数: 活动 currentNumber +1
+
+12.2 cancel(Map<String, Object> body)
+     - 功能: 取消报名
+     - 逻辑: 设置 auditStatus="canceled"，已通过状态的减少计数
+
+12.3 my()
+     - 功能: 查询当前用户的报名列表
+
+12.4 audit(Map<String, Object> body)
+     - 功能: 审核报名记录
+     - 权限: 管理员或活动组织者
+     - 计数同步: 通过则 +1，取消通过则 -1
+
+12.5 listByActivity(Long activityId)
+     - 功能: 查询某活动的报名名单
+     - 权限: 管理员或活动组织者
+
+12.6 requireApproved(Long activityId, Long studentId)
+     - 功能: 校验报名是否审核通过（用于签到前置条件）
+
+12.7 vo(Signup signup)
+     - 功能: 报名记录转 VO，附带活动信息和学生信息
+
+12.8 adjustNumber(Long activityId, int delta)
+     - 功能: 调整活动当前报名人数（保证非负）
+
+12.9 formatTime(LocalDateTime time)
+     - 功能: 时间格式化（yyyy-MM-dd HH:mm:ss）
+
+================================================================================
+13. StatService.java - 数据统计服务
+================================================================================
+
+【文件概述】
+为管理员提供平台级数据统计，包括用户数、活动数、学院服务时长、
+活动分类分布、月度趋势等。
+
+【依赖注入】
+- UserMapper         : 用户统计
+- ActivityMapper     : 活动统计
+- ActivityTypeMapper : 活动分类查询
+- SignupMapper       : 报名统计
+- AttendanceMapper   : 签到记录统计
+
+【方法详解】
+
+13.1 overview()
+     - 功能: 平台总览统计
+     - 指标: 用户总数、活动总数、报名总数、总服务时长
+
+13.2 organizer()
+     - 功能: 组织者个人统计（当前登录组织者）
+     - 指标: 活动数、报名数、待确认签到数
+
+13.3 collegeHours()
+     - 功能: 各学院服务时长统计
+     - 分组: 按学院汇总已确认签到的服务时长
+     - 默认: 无学院信息归为"未知学院"
+
+13.4 activityType()
+     - 功能: 活动分类数量分布统计
+
+13.5 monthly()
+     - 功能: 月度服务时长趋势
+     - 分组: 按年-月（yyyy-MM）汇总
+
+13.6 confirmed()
+     - 功能: 查询所有已确认的签到记录
+
+================================================================================
+14. UserService.java - 用户管理服务
+================================================================================
+
+【文件概述】
+处理用户注册、登录、信息管理、状态管理等全生命周期业务。
+
+【依赖注入】
+- UserMapper          : 用户表 CRUD
+- JwtUtil             : JWT Token 工具
+- AiSkillMatchService : 技能匹配服务（注册时自动匹配）
+- BCryptPasswordEncoder: 密码加密
+
+【方法详解】
+
+14.1 login(Map<String, Object> body)
+     - 功能: 用户登录认证
+     - 流程:
+       a. 根据用户名查询用户
+       b. BCrypt 密码校验
+       c. 账号状态检查（禁用则拒绝）
+       d. 角色匹配校验（可选）
+       e. 生成 JWT Token
+       f. 返回 Token + 用户信息
+
+14.2 register(Map<String, Object> body)
+     - 功能: 用户注册
+     - 校验:
+       a. 用户名和密码不能为空
+       b. 姓名不能为空
+       c. 手机号不能为空且格式正确（1开头的11位数字）
+       d. 技能特长不能为空
+       e. 用户名唯一性
+       f. 手机号唯一性
+     - 自动操作:
+       - 密码 BCrypt 加密
+       - AI 技能匹配并保存推荐分类
+     - 默认值: role="student", status=1, deleted=0
+
+14.3 info()
+     - 功能: 获取当前登录用户信息
+
+14.4 registerCheck(String field, String value)
+     - 功能: 注册时校验字段唯一性
+     - 支持字段: username/studentNo、phone、real_name/name
+
+14.5 update(Map<String, Object> body)
+     - 功能: 更新个人信息
+     - 可更新: 手机号、姓名、学院、专业、技能标签
+     - 技能标签变更时自动重新匹配 AI 推荐分类
+
+14.6 updateUserStatus(Long id, Integer status)
+     - 功能: 管理员启用/禁用用户
+     - 安全限制:
+       - 不能禁用自己
+       - 不能禁用其他管理员
+
+14.7 list(Map<String, Object> params)
+     - 功能: 管理员分页查询用户列表
+     - 支持筛选: 角色、学院、关键词（用户名/姓名/手机号）
+
+14.8 userVo(User user)
+     - 功能: 用户实体转 VO，同时提供下划线和驼峰两种 key 格式
+
+================================================================================
+通用工具方法模式
+================================================================================
+
+以下工具方法在多个 Service 中重复出现，建议后续抽取为公共工具类：
+
+1. str(Object v)     → 安全转换为 String，null 返回 ""
+2. num(Object v, long d) → 安全转换为 long，null 返回默认值
+3. parseDate(String) → 日期字符串解析为 LocalDateTime
+4. firstText(Map, String... keys) → 从 Map 中按优先级获取第一个非空值
+5. pair(k1,v1,k2,v2) → 快速构建 Map 键值对
+
+================================================================================
+架构总结
+================================================================================
+
+【技术栈】
+- 框架: Spring Boot
+- ORM: MyBatis-Plus (LambdaQueryWrapper 方式)
+- 安全: Spring Security + BCrypt + JWT
+- AI: DeepSeek Chat API
+- 地图: 百度地图 API (地理编码 + 路线规划 + POI搜索)
+
+【设计模式】
+- 构造函数注入 (Constructor Injection)
+- VO 模式 (Map 结构返回前端)
+- Fallback 模式 (AI 不可用时的本地规则兜底)
+- 软删除 (deleted 字段标记)
+
+【权限模型】
+- Roles.ADMIN     : 管理员，拥有所有权限
+- Roles.ORGANIZER : 活动组织者，管理自己的活动
+- Roles.STUDENT   : 学生/志愿者，参与活动和签到
+
+【事务管理】
+- @Transactional 标注在写操作上，保证数据一致性
+- 读操作不使用事务，提高性能
+
+================================================================================

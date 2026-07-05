@@ -1,0 +1,105 @@
+================================================================================
+高校志愿者服务平台 — 数据库实现方法（基于《实现大纲》展开）
+================================================================================
+
+一、环境与工具
+--------------------------------------------------------------------------------
+1. MySQL 5.7+ 或 8.0，字符集统一 utf8mb4（支持 emoji 与全字符）。
+2. 管理工具：Navicat、MySQL Workbench 或 DBeaver，用于建库、执行脚本、查看执行计划。
+
+二、建库
+--------------------------------------------------------------------------------
+CREATE DATABASE volunteer_platform DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+后端 application.yml 中配置 url、username、password，与大纲第九章一致。
+
+三、八张核心表的设计与实现要点
+--------------------------------------------------------------------------------
+说明：以下字段名与大纲第六章一致；实际实现可增加 update_time、deleted 逻辑删除等 MyBatis Plus 常用字段。
+
+1. 用户表 user
+   用途：存储学生、负责人、管理员统一账号体系。
+   主要字段：id（PK，自增）、username（唯一）、password（加密存储）、real_name、phone、
+            role（student / organizer / admin）、college、major、class_name、create_time、status（启用/禁用）。
+   索引建议：
+   - UNIQUE(username)
+   - INDEX(role, college) — 便于管理员按角色、学院筛选。
+   实现注意：phone、学号若单独存储可设唯一索引防重复注册。
+
+2. 活动表 activity
+   用途：志愿活动主数据。
+   主要字段：id、title、type_id（FK → activity_type.id）、description、location、
+            start_time、end_time、recruit_number、current_number、organizer_id（FK → user.id）、
+            status、cover_image、create_time。
+   索引建议：
+   - INDEX(type_id, status, start_time)
+   - INDEX(organizer_id)
+   实现注意：current_number 与报名审核通过数保持一致，应用层事务更新或使用触发器（慎用）。
+
+3. 活动分类表 activity_type
+   用途：活动类型字典。
+   主要字段：id、type_name（唯一）、description。
+   初始化数据：可 INSERT 大纲示例（校园服务、社区服务、环保公益、支教助学、赛事服务、关爱老人）。
+
+4. 报名表 signup
+   用途：学生与活动的报名关系。
+   主要字段：id、activity_id、student_id、signup_time、audit_status（pending/approved/rejected/canceled）、remark。
+   约束与索引：
+   - UNIQUE(activity_id, student_id) — 防止重复报名。
+   - INDEX(activity_id)、INDEX(student_id)、INDEX(audit_status)。
+   实现注意：外键可选（开发环境可开 FK 保证引用完整性；若追求迁移简单可应用层保证）。
+
+5. 签到表 attendance
+   用途：签到、签退、服务时长、确认状态。
+   主要字段：id、activity_id、student_id、checkin_time、checkout_time、service_hours、confirm_status。
+   索引：UNIQUE(activity_id, student_id) 或按业务若允许多次签到则不用唯一（大纲场景多为一次服务一条记录）；
+         INDEX(activity_id)。
+   实现注意：service_hours 可用 DECIMAL(5,2)；确认前与确认后可区分状态字段。
+
+6. 评价表 feedback
+   用途：学生对活动的评分与文字反馈。
+   主要字段：id、activity_id、student_id、score、content、create_time。
+   索引：UNIQUE(activity_id, student_id)；INDEX(activity_id)。
+
+7. 公告表 notice
+   用途：系统公告。
+   主要字段：id、title、content、publisher_id（FK user）、create_time、status（发布/下线）。
+   索引：INDEX(status, create_time DESC)。
+
+8. 操作日志表 operation_log
+   用途：审计重要操作。
+   主要字段：id、user_id、operation、module、operation_time、ip_address。
+   索引：INDEX(user_id, operation_time)、INDEX(module)。
+
+四、表间关系（逻辑）
+--------------------------------------------------------------------------------
+- user 1—N activity（作为 organizer_id）。
+- activity_type 1—N activity。
+- user（student）与 activity 多对多，通过 signup、attendance、feedback 关联。
+- notice.publisher_id → user.id。
+
+五、与业务相关的 SQL 设计提示
+--------------------------------------------------------------------------------
+1. 防重复报名：signup 表 UNIQUE(activity_id, student_id) 为最终实现重复报名的数据库层保障。
+2. 统计“全校总时长”：SELECT SUM(service_hours) FROM attendance WHERE confirm_status = '已确认'（具体枚举与后端一致）。
+3. 按学院统计：JOIN user ON attendance.student_id = user.id GROUP BY user.college。
+4. 按活动类型统计：activity JOIN activity_type GROUP BY type_id。
+5. 每月活动数：SELECT DATE_FORMAT(start_time,'%Y-%m') AS m, COUNT(*) FROM activity GROUP BY m。
+
+六、初始化与迁移
+--------------------------------------------------------------------------------
+1. 开发阶段：可提供 schema.sql（建表）+ data.sql（初始分类、可选管理员账号）。
+2. 生产或迭代：使用 Flyway/Liquibase 版本化管理 DDL（可选，课程项目可直接 SQL 维护）。
+
+七、性能与安全
+--------------------------------------------------------------------------------
+1. 分页查询必须带 LIMIT，避免大表全表扫描；WHERE 条件尽量命中索引。
+2. 禁止在日志中打印明文密码；备份文件脱敏。
+
+八、本模块交付物
+--------------------------------------------------------------------------------
+完整建表脚本、必要的索引与初始字典数据；与后端 Entity、Mapper 字段一一对应，便于 MyBatis Plus 映射。
+
+================================================================================
+文档结束
+================================================================================

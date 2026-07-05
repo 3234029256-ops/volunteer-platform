@@ -1,0 +1,109 @@
+================================================================================
+高校志愿者服务平台 — 后端实现方法（基于《实现大纲》展开）
+================================================================================
+
+一、技术栈与项目骨架
+--------------------------------------------------------------------------------
+1. 核心技术
+   - Java 8 或 17；Spring Boot：内嵌 Tomcat、自动配置、starter 依赖。
+   - Spring MVC：编写 RESTful Controller，统一返回体（如 Result<T>）。
+   - MyBatis Plus：Entity 对应表、Mapper 继承 BaseMapper、Service 继承 IService（可选）。
+   - Maven：依赖管理与打包；MySQL 驱动、连接池（HikariCP，Spring Boot 默认）。
+
+2. 包结构（与大纲第七章对齐）
+   - com.example.volunteer.VolunteerApplication：启动类。
+   - controller：对外 HTTP 接口，薄层，参数校验后调用 service。
+   - service / service.impl：业务逻辑、事务边界（@Transactional）。
+   - mapper：MyBatis Plus Mapper 接口。
+   - entity：与数据库表字段对应的实体类。
+   - dto：入参对象（登录、注册、审核、分页查询）。
+   - vo：出参对象（脱敏、聚合展示）。
+   - config：跨域、拦截器/JWT 过滤器、MyBatis Plus 分页插件、全局异常处理。
+   - common：常量（角色枚举、审核状态枚举）、错误码、工具类。
+
+3. 配置文件
+   - application.yml：server.port（如 8080）、数据源、MyBatis Plus（mapper-locations、驼峰映射）、
+     文件上传大小、JWT 密钥与过期时间（若使用 JWT）。
+
+二、跨域与安全
+--------------------------------------------------------------------------------
+1. 本地前后端分离：允许前端来源 http://localhost:5173（CorsRegistry 或 CorsFilter）。
+2. 认证方案（建议）
+   - 登录成功后签发 JWT，后续请求 Header 携带 Token；或用 Session（本地演示亦可，需处理跨域 Cookie）。
+3. 密码存储：BCryptPasswordEncoder 加密，禁止明文落库。
+4. 权限控制
+   - 方法级或路径级：自定义注解 @RequireRole("admin") + 拦截器校验；
+     或 Spring Security 配置角色（大纲中的 student / organizer / admin 映射为权限）。
+
+三、按模块的实现要点
+--------------------------------------------------------------------------------
+1. 用户管理模块（UserController）
+   - POST /api/user/login：校验用户名密码与角色（若前端传角色则比对 user.role），返回 Token + 用户信息（不含密码）。
+   - POST /api/user/register：学生注册；校验学号/手机号唯一性；默认 role=student。
+   - GET /api/user/info：从 Token 解析 userId，返回用户资料。
+   - PUT /api/user/update：允许修改非敏感或约定字段；手机号变更可做重复校验。
+   - GET /api/user/list：仅管理员；分页 + 条件查询（学院、角色、关键字）。
+
+2. 志愿活动模块（ActivityController）
+   - GET /api/activity/list：分页、筛选（类型、状态、关键词、时间范围）；普通用户不展示已删除或草稿（若实现草稿）。
+   - GET /api/activity/detail/{id}：详情；可同时返回当前用户是否已报名（可选接口合并减少请求）。
+   - POST /api/activity/add：仅 organizer/admin；写入 organizer_id 为当前用户；current_number 初始 0。
+   - PUT /api/activity/update：仅活动发布者或管理员。
+   - DELETE /api/activity/delete/{id}：逻辑删除或真删；若存在报名记录需业务规则（禁止删除或级联处理）。
+
+3. 报名模块（SignupController）
+   - POST /api/signup/add：同一 activity_id + student_id 唯一（数据库唯一索引 + 业务提示防重复报名）；
+     活动状态须为“报名中”，人数未满；写入 audit_status（即时通过或待审核依业务配置）。
+   - PUT /api/signup/cancel：学生取消；更新为 canceled 或删除记录（与大纲 audit_status 一致）。
+   - GET /api/signup/my：当前学生报名列表，联查活动标题与状态。
+   - PUT /api/signup/audit：负责人/管理员；仅允许操作自己组织的活动报名。
+   - GET /api/signup/list/{activityId}：负责人查看名单。
+
+4. 签到签退模块（AttendanceController）
+   - POST /api/attendance/checkin：校验已通过审核的报名、活动时间窗口内、未重复签到；写入 checkin_time。
+   - POST /api/attendance/checkout：必须有签到记录；写入 checkout_time；计算 service_hours（如按小时差，最小计费单位可配置）。
+   - GET /api/attendance/list/{activityId}：负责人查看列表。
+   - PUT /api/attendance/confirm：负责人确认或修正时长；更新 confirm_status。
+
+5. 志愿时长统计
+   - 学生个人总时长：汇总 attendance 表中已确认记录的 service_hours。
+   - 活动维度、全校维度：在 Service 层写聚合查询或调用 StatService。
+
+6. 活动评价模块（FeedbackController）
+   - 仅允许已完成活动且审核通过的参与者提交；同一 activity_id + student_id 唯一评价。
+   - 负责人查看本活动评价列表；管理员可全站查询（分页）。
+
+7. 公告模块（NoticeController）
+   - 管理员 CRUD；首页列表仅展示 status 为发布且有效期的公告（若增加有效期字段）。
+
+8. 操作日志（可选强化）
+   - 切面或拦截器记录：用户、模块、操作类型、IP、时间 → 写入 operation_log。
+
+四、业务规则集中说明
+--------------------------------------------------------------------------------
+1. 活动状态流转：草稿 → 发布（报名中）→ 进行中 → 已结束；可由定时任务或根据 start_time/end_time 动态计算展示状态。
+2. current_number：审核通过时 +1，取消或拒绝时维护一致性（事务内更新 activity 表）。
+3. 签到签退与时长：先定义清楚“跨天活动”“补签”规则，避免歧义。
+
+五、统一返回与异常
+--------------------------------------------------------------------------------
+1. 全局 @RestControllerAdvice：捕获业务异常（如“报名已满”）返回约定 code 与 message。
+2. 参数校验：javax.validation @Valid + @NotNull 等在 DTO 上声明。
+
+六、接口与第八章大纲对应关系
+--------------------------------------------------------------------------------
+实现时需保证路径、动词与前端约定一致：user、activity、signup、attendance、stat 等系列接口，
+统计类见 stat：overview、college-hours、activity-type、monthly（SQL 聚合或分组查询实现）。
+
+七、测试与本地运行
+--------------------------------------------------------------------------------
+1. mvn spring-boot:run 启动；配合 MySQL 与正确 jdbc 配置。
+2. 可使用 Postman / Apifox 先测通接口再联调前端。
+
+八、本模块交付物
+--------------------------------------------------------------------------------
+可运行的 Spring Boot 工程：核心 CRUD 与业务规则、权限与认证、与大纲接口示例对齐的 REST API。
+
+================================================================================
+文档结束
+================================================================================

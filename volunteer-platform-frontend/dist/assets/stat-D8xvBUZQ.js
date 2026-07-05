@@ -1,0 +1,1 @@
+import{r as t}from"./request-DXlBNdf9.js";function r(){return t.get("/stat/overview")}function a(){return t.get("/stat/college-hours")}function s(){return t.get("/stat/activity-type")}function n(){return t.get("/stat/monthly")}function o(){return t.get("/stat/organizer",{params:{}}).catch(()=>null)}export{r as a,s as b,a as c,n as d,o as s};

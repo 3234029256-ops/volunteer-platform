@@ -1,0 +1,1 @@
+import{r as u}from"./request-DXlBNdf9.js";function i(n){return u.post("/signup/add",n)}function s(n){return u.put("/signup/cancel",n)}function p(){return u.get("/signup/my")}function r(n){return u.put("/signup/audit",n)}function a(n){return u.get(`/signup/list/${n}`)}export{i as a,r as b,s as c,a as l,p as m};

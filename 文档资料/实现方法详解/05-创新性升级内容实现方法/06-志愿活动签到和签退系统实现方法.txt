@@ -1,0 +1,341 @@
+================================================================================
+高校志愿者服务平台 — 志愿活动签到和签退系统实现方法
+================================================================================
+
+一、功能目标
+--------------------------------------------------------------------------------
+新增志愿活动签到和签退系统，使志愿者在参加活动时能够按规定时间完成签到和签退，平台自动记录签到时间、签退时间并计算本次活动服务时长。组织方和管理员能够查看签到签退明细、处理异常补签、修正服务时长、导出签到记录，并基于签到数据进行统计分析。
+
+系统分为两类功能：
+1. 志愿者端功能：签到、签退、人像拍照记录、定位或二维码校验、历史记录和累计时长查看、异常补签申请。
+2. 管理端功能：活动签到规则配置、二维码生成、志愿者签到明细查看、手动补签、时长修正、签到率统计、记录导出。
+
+二、需要提供的环境
+--------------------------------------------------------------------------------
+1. 前端
+   - Vue 3 + Vite。
+   - Element Plus：按钮、弹窗、表格、表单、时间选择器、统计卡片、消息提示。
+   - Axios：调用签到签退接口。
+   - 浏览器 MediaDevices API：调用摄像头拍照，作为演示版身份识别记录。
+   - 地图 SDK 或浏览器 Geolocation API：用于 GPS 定位校验。
+   - 可选：二维码扫描组件，用于扫描活动签到二维码。
+
+2. 后端
+   - Spring Boot。
+   - MyBatis Plus。
+   - MySQL。
+   - 文件上传能力：保存签到拍照图片。
+   - ZXing 或其他二维码工具：生成活动签到二维码。
+   - Apache POI：导出签到记录 Excel 或 CSV。
+
+3. 数据准备
+   - user 表：志愿者、组织方、管理员信息。
+   - activity 表：活动名称、开始时间、结束时间、地点、经纬度、人数上限、负责人。
+   - signup 表：活动报名记录与审核状态。
+   - attendance 表：签到、签退、服务时长和确认状态。
+
+三、数据库实现
+--------------------------------------------------------------------------------
+1. activity 表建议新增或确认字段
+   - id：活动 ID。
+   - title/name：活动名称。
+   - start_time：活动开始时间。
+   - end_time：活动结束时间。
+   - location/address：活动地点。
+   - longitude：活动经度。
+   - latitude：活动纬度。
+   - checkin_start_time：签到开始时间。
+   - checkin_end_time：签到结束时间。
+   - checkout_start_time：签退开始时间。
+   - checkout_end_time：签退结束时间。
+   - max_participants：人数上限。
+   - organizer_id：活动负责人 ID。
+   - qrcode_token：签到二维码令牌。
+
+2. attendance 表建议字段
+   - id。
+   - activity_id：活动 ID。
+   - student_id：志愿者 ID。
+   - signup_id：报名记录 ID。
+   - checkin_time：签到时间。
+   - checkout_time：签退时间。
+   - checkin_status：not_checked、checked、late、exception。
+   - checkout_status：not_checked、checked、early、exception。
+   - service_minutes：本次活动服务时长，单位分钟。
+   - service_hours：本次活动服务时长，单位小时，可由分钟换算。
+   - checkin_photo_url：签到拍照记录地址。
+   - checkout_photo_url：签退拍照记录地址。
+   - checkin_lng、checkin_lat：签到定位。
+   - checkout_lng、checkout_lat：签退定位。
+   - checkin_method：button、gps、qrcode。
+   - checkout_method：button、gps、qrcode。
+   - confirm_status：pending、confirmed、rejected。
+   - remark：备注。
+   - create_time、update_time。
+
+3. attendance_appeal 表（补签/异常申请）
+   - id。
+   - attendance_id。
+   - activity_id。
+   - student_id。
+   - appeal_type：missing_checkin、missing_checkout、time_adjust。
+   - reason：申请原因。
+   - evidence_url：证明材料。
+   - requested_checkin_time：申请补签签到时间。
+   - requested_checkout_time：申请补签签退时间。
+   - status：pending、approved、rejected。
+   - reviewer_id：审核人。
+   - review_comment：审核意见。
+   - create_time、review_time。
+
+4. attendance_operation_log 表（可选）
+   - id。
+   - operator_id。
+   - operator_role。
+   - activity_id。
+   - student_id。
+   - operation_type：checkin、checkout、manual_adjust、appeal_review、export。
+   - before_data。
+   - after_data。
+   - create_time。
+   - 用途：记录关键操作，便于审计。
+
+四、志愿者端签到功能实现
+--------------------------------------------------------------------------------
+1. 签到入口显示条件
+   - 当前用户已登录且角色为志愿者。
+   - 当前用户已报名该活动。
+   - 报名审核状态为已通过。
+   - 当前时间在 activity.checkin_start_time 到 activity.checkin_end_time 之间。
+   - 尚未完成签到。
+
+2. 身份识别方式
+   - 课程演示版：调用摄像头拍照并保存图片，不做人脸比对。
+   - 进阶版：接入人脸识别服务，对比用户档案照片与现场照片。
+   - 拍照流程：点击签到 → 弹出拍照窗口 → 获取摄像头权限 → 拍照 → 上传图片 → 调用签到接口。
+
+3. 签到校验方式
+   - 基础方式：点击“签到”按钮后由后端校验报名状态和签到时间。
+   - GPS 限制方式：前端获取当前位置，后端计算当前位置与活动地点距离，只允许在指定范围内签到，例如 300 米内。
+   - 二维码方式：活动负责人生成二维码，志愿者扫描后携带 activityId 和 qrcodeToken 调用签到接口。
+   - 可组合使用：时间校验 + 报名校验 + GPS 校验 + 二维码令牌校验。
+
+4. 签到接口
+   - POST /api/attendance/check-in
+   - 入参：activityId、lng、lat、photoUrl、method、qrcodeToken。
+   - 后端从 Token 获取 studentId。
+   - 校验通过后写入 attendance.checkin_time、checkin_status、checkin_photo_url、checkin_lng、checkin_lat。
+   - 签到成功后状态变为“已签到”。
+
+5. 签到失败提示
+   - 未报名该活动。
+   - 报名尚未审核通过。
+   - 当前不在签到时间范围内。
+   - 不在活动地点附近。
+   - 二维码已失效或不匹配。
+   - 已经签到，不能重复签到。
+   - 活动已结束或已取消。
+
+五、志愿者端签退功能实现
+--------------------------------------------------------------------------------
+1. 签退入口显示条件
+   - 已完成签到。
+   - 尚未完成签退。
+   - 当前时间在 checkout_start_time 到 checkout_end_time 之间。
+   - 活动未取消。
+
+2. 签退限制
+   - 不得早于签到时间。
+   - 可限制必须在活动结束前后指定时间内签退，例如活动结束前 30 分钟到结束后 2 小时。
+   - 可继续使用 GPS 限制或二维码签退。
+   - 若用户未签到，不显示签退按钮或提示“请先签到”。
+
+3. 签退接口
+   - POST /api/attendance/check-out
+   - 入参：activityId、lng、lat、photoUrl、method、qrcodeToken。
+   - 后端从 Token 获取 studentId。
+   - 校验签到记录存在且未签退。
+   - 写入 checkout_time、checkout_status、checkout_photo_url、checkout_lng、checkout_lat。
+   - 自动计算 service_minutes 和 service_hours。
+
+4. 服务时长计算
+   - 基础公式：service_minutes = checkout_time - checkin_time。
+   - 建议上限：不得超过 activity.end_time - activity.start_time，避免异常超长。
+   - 如果允许提前签到或延后签退，可根据活动规则决定是否计入超出部分。
+   - service_hours = service_minutes / 60，保留两位小数。
+
+六、志愿者端记录与时长查看
+--------------------------------------------------------------------------------
+1. 历史签到/签退记录列表
+   - 页面位置：个人中心、我的报名、我的志愿记录中均可加入入口。
+   - 展示字段：活动名称、活动时间、签到时间、签退时间、服务时长、确认状态、异常状态。
+
+2. 本次活动服务时长
+   - 签退成功后弹窗显示本次活动服务时长。
+   - 未经管理员确认前可显示“待确认”。
+
+3. 累计总时长统计
+   - 从 attendance 表中统计 confirm_status = confirmed 的 service_hours。
+   - 可与个人志愿档案可视化和首页排行榜共用同一统计口径。
+
+4. 忘记签退处理
+   - 用户可在记录列表中点击“申请补签”。
+   - 填写原因、申请签退时间、上传证明材料。
+   - 提交后等待组织方或管理员审核。
+
+七、管理端活动管理功能
+--------------------------------------------------------------------------------
+1. 创建活动
+   - 字段包括：活动名称、时间、地点、经纬度、签到时段、签退时段、人数上限、活动类型、活动说明。
+   - 签到时段可默认设置为活动开始前 30 分钟到开始后 30 分钟。
+   - 签退时段可默认设置为活动结束前 30 分钟到结束后 2 小时。
+
+2. 编辑/删除活动
+   - 未开始活动可以修改签到签退时间。
+   - 已有签到记录的活动不建议直接删除，可改为取消或归档。
+
+3. 生成活动签到二维码
+   - 后端为活动生成 qrcode_token。
+   - 二维码内容可为：平台地址 + activityId + qrcodeToken。
+   - 二维码可以设置过期时间或定期刷新。
+   - 页面展示二维码，供志愿者现场扫描。
+
+八、管理端志愿者签到管理
+--------------------------------------------------------------------------------
+1. 查看报名某活动的志愿者列表
+   - GET /api/attendance/activity/{activityId}/volunteers
+   - 展示学生姓名、学号、学院、报名状态、签到状态、签退状态、服务时长。
+
+2. 查看签到/签退明细
+   - GET /api/attendance/activity/{activityId}/records
+   - 支持按签到状态、签退状态、学院、姓名搜索。
+
+3. 手动补签、修正时长
+   - POST /api/attendance/manual-adjust
+   - 入参：attendanceId、checkinTime、checkoutTime、serviceMinutes、reason。
+   - 只有活动负责人或管理员可操作。
+   - 操作后写入 attendance_operation_log。
+
+4. 审核补签申请
+   - POST /api/attendance/appeal/{appealId}/review
+   - 入参：status、reviewComment、adjustedCheckinTime、adjustedCheckoutTime。
+   - 通过后同步更新 attendance 记录。
+   - 驳回则保留原签到签退状态。
+
+5. 导出签到记录
+   - GET /api/attendance/activity/{activityId}/export?format=excel
+   - 可导出 Excel 或 CSV。
+   - 字段包括：活动名称、学生姓名、学号、学院、签到时间、签退时间、服务时长、签到方式、状态、备注。
+
+九、数据统计功能
+--------------------------------------------------------------------------------
+1. 单个活动签到率
+   - 签到率 = 已签到人数 / 审核通过报名人数。
+
+2. 单个活动签退率
+   - 签退率 = 已签退人数 / 已签到人数。
+
+3. 志愿者总时长排行榜
+   - 按 attendance.confirm_status = confirmed 的 service_hours 汇总排序。
+   - 可复用首页贡献值排行榜数据口径。
+
+4. 按日期/组织的时长汇总
+   - 按 activity.start_time 日期分组统计服务时长。
+   - 按 activity.organizer_id 分组统计组织方发布活动产生的服务时长。
+
+5. 统计接口示例
+   - GET /api/attendance/statistics/activity/{activityId}
+   - GET /api/attendance/statistics/volunteer-ranking?limit=10
+   - GET /api/attendance/statistics/summary?startDate=&endDate=&organizerId=
+
+十、前端页面实现建议
+--------------------------------------------------------------------------------
+1. 学生端 AttendanceCheck.vue
+   - 展示活动基础信息、签到时间段、签退时间段、当前位置状态。
+   - 按状态显示“签到”“已签到”“签退”“已签退”“申请补签”等按钮。
+   - 集成拍照弹窗和定位获取。
+
+2. 我的签到记录组件 AttendanceRecordList.vue
+   - 展示历史签到/签退记录。
+   - 支持按时间范围筛选。
+   - 支持发起补签申请。
+
+3. 管理端 AttendanceManage.vue
+   - 活动筛选区。
+   - 签到概览统计卡片。
+   - 志愿者签到明细表格。
+   - 手动补签/修正时长弹窗。
+   - 导出按钮。
+
+4. 活动发布/编辑页改造
+   - 增加签到开始时间、签到结束时间、签退开始时间、签退结束时间。
+   - 增加活动地点经纬度，用于 GPS 签到。
+   - 增加人数上限配置。
+
+十一、后端接口汇总
+--------------------------------------------------------------------------------
+1. 学生端接口
+   - GET /api/attendance/my/activity/{activityId}/status：获取当前学生在某活动的签到状态。
+   - POST /api/attendance/check-in：签到。
+   - POST /api/attendance/check-out：签退。
+   - GET /api/attendance/my/records：我的签到记录。
+   - POST /api/attendance/appeal：提交补签/异常申请。
+
+2. 管理端接口
+   - GET /api/attendance/activity/{activityId}/records：活动签到记录。
+   - GET /api/attendance/activity/{activityId}/volunteers：活动报名志愿者签到状态。
+   - POST /api/attendance/manual-adjust：手动补签或修正时长。
+   - POST /api/attendance/appeal/{appealId}/review：审核补签申请。
+   - GET /api/attendance/activity/{activityId}/qrcode：生成或获取活动签到二维码。
+   - GET /api/attendance/activity/{activityId}/export：导出签到记录。
+
+3. 统计接口
+   - GET /api/attendance/statistics/activity/{activityId}：单活动签到率、签退率、总时长。
+   - GET /api/attendance/statistics/summary：按日期或组织汇总。
+   - GET /api/attendance/statistics/volunteer-ranking：志愿者总时长排行榜。
+
+十二、安全与权限控制
+--------------------------------------------------------------------------------
+1. 所有签到、签退接口必须从 Token 获取当前用户 ID，不能相信前端传入 studentId。
+2. 学生只能操作自己的签到签退记录。
+3. 活动负责人只能管理自己发布活动的签到记录。
+4. 管理员可以管理全站签到记录。
+5. 二维码 token 不应直接使用简单 activityId，建议使用随机字符串或签名。
+6. 摄像头照片属于个人信息，应限制访问权限，避免公开暴露。
+7. 手动补签、时长修正、补签审核必须记录操作日志。
+
+十三、与其他创新功能的衔接
+--------------------------------------------------------------------------------
+1. 与个人志愿档案可视化衔接
+   - 累计服务时长、服务趋势、服务类型可优先使用 attendance 中已确认服务时长。
+
+2. 与首页贡献值排行榜衔接
+   - 首页排行榜以 attendance.confirm_status = confirmed 的 service_hours 汇总排序。
+
+3. 与一键导出功能衔接
+   - 导出志愿服务记录时可包含签到时间、签退时间、服务时长、确认状态。
+   - 管理端可单独导出签到记录表。
+
+4. 与地图页面衔接
+   - activity 经纬度既可用于地图路线规划，也可用于 GPS 签到范围校验。
+
+5. 与 AI 助手衔接
+   - AI 可提醒用户“某活动即将开始，请在规定时间内签到”。
+   - AI 可根据签到记录提示“你有一次活动未签退，可申请补签”。
+
+十四、验收标准
+--------------------------------------------------------------------------------
+1. 志愿者在符合条件时可以成功签到，并记录签到时间、方式、拍照记录。
+2. 志愿者签到后才能看到签退入口，签退成功后自动计算服务时长。
+3. 不符合条件时能够给出明确失败提示，如未报名、不在时间范围、不在地点附近、二维码失效等。
+4. 志愿者可以查看历史签到/签退记录和累计服务时长。
+5. 忘记签退时可以提交补签申请，组织方或管理员可以审核。
+6. 管理端可以查看某活动志愿者签到/签退明细。
+7. 管理端可以手动补签、修正时长，并记录操作日志。
+8. 管理端可以导出签到记录 Excel 或 CSV。
+9. 系统能够统计单活动签到率、签退率、总服务时长和志愿者时长排行榜。
+10. 签到签退数据能够被个人档案、首页排行榜、导出功能正确复用。
+
+================================================================================
+文档结束
+================================================================================

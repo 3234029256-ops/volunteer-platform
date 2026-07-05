@@ -1,0 +1,1 @@
+import{r as e}from"./request-DXlBNdf9.js";function o(t){return e.get("/notice/list",{params:t})}function i(t){return e.post("/notice/add",t)}function r(t){return e.put("/notice/update",t)}function u(t){return e.delete(`/notice/delete/${t}`)}export{i as a,u as d,o as l,r as u};

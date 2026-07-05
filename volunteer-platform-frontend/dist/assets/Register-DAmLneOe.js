@@ -1,0 +1,1 @@
+import o from"./Login-Co4l1T4T.js";import{c as r,o as t}from"./index-DlCrqJPg.js";import"./user-DtavsIsT.js";import"./request-DXlBNdf9.js";import"./ai-CBsKwJtd.js";import"./_plugin-vue_export-helper-DlAUqK2U.js";const f={__name:"Register",setup(e){return(p,m)=>(t(),r(o))}};export{f as default};
